@@ -1,8 +1,6 @@
-version: "3.8"
-
 services:
   postgresdb:
-    image: postgres
+    image: postgres:16-alpine
     restart: unless-stopped
     env_file: ./.env
     environment:
@@ -11,6 +9,9 @@ services:
       - POSTGRES_DB=$POSTGRESDB_DATABASE
     ports:
       - $POSTGRESDB_LOCAL_PORT:$POSTGRESDB_DOCKER_PORT
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql:/docker-entrypoint-initdb.d:ro
 
   elasticsearch:
     image: 'docker.elastic.co/elasticsearch/elasticsearch:7.17.28'
@@ -35,10 +36,15 @@ services:
       - '5044:5044'
     volumes:
       - './logstash/pipeline:/usr/share/logstash/pipeline/'
+    environment:
+      - LS_JAVA_OPTS=-Xms256m -Xmx512m
     depends_on:
       - 'elasticsearch'
     healthcheck:
       test: 'curl -f http://localhost:9600 || exit 1'
+    cpus: "1.0"
+    mem_limit: "1g"
+    command: [ "-w", "1", "-b", "50" ]
 
   kibana:
     image: 'docker.elastic.co/kibana/kibana:7.17.28'
@@ -54,15 +60,26 @@ services:
       test: 'curl -f http://localhost:5601 || exit 1'
 
   filebeat:
-    build: 'filebeat'
-    container_name: 'filebeat'
-    restart: 'unless-stopped'
+    image: docker.elastic.co/beats/filebeat:7.17.28
+    container_name: filebeat
+    user: root
+    restart: unless-stopped
+    command:
+      - "-e"
+      - "-strict.perms=false"
+      - "-E"
+      - "http.enabled=true"
+      - "-E"
+      - "http.host=0.0.0.0"
+      - "-E"
+      - "http.port=5066"
     volumes:
-      - '/var/run/docker.sock:/var/run/docker.sock'
-      - '/var/lib/docker/containers:/usr/share/dockerlogs/data:ro'
+      - ./filebeat/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/docker/containers:/usr/share/dockerlogs/data:ro
     depends_on:
-      - 'elasticsearch'
-      - 'logstash'
+      - elasticsearch
+      - logstash
 
   prometheus:
     image: 'prom/prometheus:v3.4.0'
@@ -70,10 +87,20 @@ services:
     restart: 'unless-stopped'
     volumes:
       - './prometheus/prometheus.yml:/etc/prometheus/prometheus.yml'
+      - ./prometheus/rules:/etc/prometheus/rules
     ports:
       - '9090:9090'
     healthcheck:
       test: [ "CMD", "nc", "-z", "localhost", "9090" ]
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: alertmanager
+    restart: unless-stopped
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml
+    ports:
+      - "9093:9093"
 
   grafana:
     image: 'grafana/grafana:12.0.1'
@@ -90,13 +117,62 @@ services:
     healthcheck:
       test: [ "CMD", "nc", "-z", "localhost", "3000" ]
 
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.101.0
+    command: [ "--config=/etc/otel-collector-config.yml" ]
+    volumes:
+      - ./otel/otel-collector-config.yml:/etc/otel-collector-config.yml
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+
+  zipkin:
+    image: openzipkin/zipkin:2.24
+    container_name: zipkin
+    restart: unless-stopped
+    ports:
+      - "9411:9411"
+    environment:
+      - STORAGE_TYPE=mem
+    healthcheck:
+      test: [ "CMD", "wget", "-qO-", "http://localhost:9411/health" ]
+      interval: 10s
+      timeout: 2s
+      retries: 12
+
   app:
     depends_on:
       - postgresdb
-      - filebeat1
+      - filebeat
       - grafana
     image: batch-processing
+    ports:
+      - '8080:8080'
     build:
       context: .
       dockerfile: ./Dockerfile
     restart: no
+
+  # сервис, который вызывает batch сервис, нужен для следующей задачи
+  invoker:
+    build:
+      context: ./invoker
+    container_name: invoker
+    restart: unless-stopped
+    environment:
+      TARGET_URL: "http://app:8080/start/job"
+      OTEL_SERVICE_NAME: "invoker"
+      ZIPKIN_ENDPOINT: "http://zipkin:9411/api/v2/spans"
+    depends_on:
+      - app
+      - zipkin
+    ports:
+      - "9000:9000"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:9000/health"]
+      interval: 10s
+      timeout: 2s
+      retries: 12
+
+volumes:
+  pgdata:

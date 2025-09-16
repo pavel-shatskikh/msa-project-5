@@ -1,44 +1,45 @@
 filebeat.inputs:
-  - type: docker
+  - type: container
+    enabled: true
+    paths:
+      - /usr/share/dockerlogs/data/*/*-json.log
+    stream: stdout
     combine_partial: true
-    containers:
-      path: "/usr/share/dockerlogs/data"
-      stream: "stdout"
-      ids:
-        - "*"
-    exclude_files: ['\.gz$']
-    ignore_older: 10m
+    ignore_older: 2h
+    close_inactive: 5m
+    clean_inactive: 24h
+    clean_removed: true
 
 processors:
-  # decode the log field (sub JSON document) if JSON encoded, then maps it's fields to elasticsearch fields
+  - add_docker_metadata: ~
+
+  - drop_event:
+      when:
+        not:
+          or:
+            - equals:
+                container.labels.com_docker_compose_service: "app"
+
   - decode_json_fields:
-      fields: ["log", "message", "msg"]
+      fields: ["message"]
       target: ""
-      # overwrite existing target elasticsearch fields while decoding json fields
       overwrite_keys: true
-  - add_docker_metadata:
-      # annotates each event with relevant metadata from Docker containers
-      host: "unix:///var/run/docker.sock"
-  - drop_fields:
-      # drop the fields below in order to have a cleaner
-      fields: ["container.labels.io_buildpacks_build_metadata", "container.labels.io_buildpacks_lifecycle_metadata", "container.labels.io_buildpacks_stack_id"]
+      add_error_key: true
+      expand_keys: false
+  - timestamp:
+      field: ts
+      layouts: ['2006-01-02T15:04:05.999Z07:00']
+      timezone: 'UTC'
+      ignore_missing: true
 
 filebeat.config.modules:
   path: ${path.config}/modules.d/*.yml
   reload.enabled: false
 
-# setup filebeat to send output to logstash
 output.logstash:
-  hosts: ["logstash"]
+  hosts: [ "logstash:5044" ]
 
-# Write Filebeat own logs only to file to avoid catching them with itself in docker log files
+# Логи самого filebeat — только в stdout контейнера
 logging.level: info
 logging.to_files: false
 logging.to_syslog: false
-loggins.metrice.enabled: false
-logging.files:
-  path: /var/log/filebeat
-  name: filebeat
-  keepfiles: 7
-  permissions: 0644
-ssl.verification_mode: none

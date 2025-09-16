@@ -1,0 +1,23 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+Person(user, "Сотрудник склада", "Загружает CSV и смотрит статус")
+
+System_Boundary(sys, "ETL System") {
+  Container(web, "Frontend (Angular)", "Browser/WebSockets", "UI для загрузки и статусов")
+  Container(mon, "Монолит ERP", "Java 11 / WildFly", "Приём CSV, первичная валидация, запись в GCS, обратные уведомления")
+  Container(etl, "ETL (Spring Batch)", "Spring Boot 3 + Spring Batch", "Чтение CSV из GCS, валидация, обогащение, staging+merge, метрики")
+  ContainerDb(pg, "PostgreSQL", "SQL", "Доменные таблицы + staging + Batch JobRepository")
+  Container_Ext(gcs, "GCS", "Object Storage", "Хранение исходных и обработанных CSV")
+  Container_Ext(prom, "Prometheus/Grafana", "Metrics", "Мониторинг метрик ETL/ERP")
+}
+
+Rel(user, web, "Загрузка файла / просмотр статуса")
+Rel(web, mon, "POST /upload (CSV)")
+Rel(mon, gcs, "PUT object (CSV)")
+Rel(mon, etl, "Запуск Job (REST/PubSub)")
+Rel(etl, gcs, "GET object (CSV)")
+Rel(etl, pg, "Request", "JDBC")
+Rel(etl, mon, "Callback статуса / Webhook")
+Rel(etl, prom, "/actuator/prometheus")
+@enduml
