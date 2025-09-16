@@ -1,0 +1,32 @@
+groups:
+  - name: spring-app.rules
+    interval: 30s
+    rules:
+
+      - alert: AppDown
+        expr: up{application="app"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "App is down"
+          description: "Prometheus target for {{$labels.application}} / {{$labels.instance}} is down."
+
+      - alert: HighHeapUsage
+        expr: (sum(jvm_memory_used_bytes{application="app", area="heap"})
+          / sum(jvm_memory_max_bytes{application="app", area="heap"} > 0)) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High JVM Heap usage"
+          description: "Heap usage > 80% for {{$labels.application}} on {{$labels.instance}}"
+
+      - alert: HighErrorRate
+        expr: sum(rate(http_server_requests_seconds_count{application="app", status=~"5.."}[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High 5xx error rate"
+          description: "More than 1 request/s with 5xx for {{$labels.application}}"

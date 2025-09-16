@@ -2,11 +2,19 @@ global:
   scrape_interval: 5s
   evaluation_interval: 5s
 
-scrape_configs:
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - "alertmanager:9093"   # имя сервиса в docker-compose
 
+rule_files:
+  - "/etc/prometheus/rules/*.yml"
+
+scrape_configs:
   - job_name: 'batch-processing'
     metrics_path: '/actuator/prometheus'
     static_configs:
-      - targets: ['host.docker.internal:8080']
+      - targets: [ 'host.docker.internal:8080' ]
         labels:
           application: batch-processing

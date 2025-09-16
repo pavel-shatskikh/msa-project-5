@@ -1,0 +1,6 @@
+user_id,delivery_status
+1,delivered
+2,failed
+3,delivered
+4,failed
+5,delivered
